@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recruiter Tracker</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1b2a49; --muted:#667085; --line:#e4e7ec; --accent:#2f5bea;
+          --ok:#067647; --warn:#b54708; --bad:#b42318; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:var(--ink); color:#fff; padding:10px 18px; display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0; flex:1; }
+  header select { padding:4px 6px; }
+  .badge { font-size:11px; padding:2px 8px; border-radius:10px; background:#ffffff26; }
+  nav { display:flex; gap:4px; padding:10px 18px 0; border-bottom:1px solid var(--line); background:#fff; flex-wrap:wrap; }
+  nav button { border:0; background:none; padding:8px 14px; cursor:pointer; font:inherit; color:var(--muted); border-bottom:2px solid transparent; }
+  nav button.on { color:var(--ink); border-color:var(--accent); font-weight:600; }
+  main { padding:16px 18px; max-width:1300px; margin:0 auto; }
+  .bar { display:flex; gap:8px; margin-bottom:12px; flex-wrap:wrap; align-items:center; }
+  input, select, textarea, button { font:inherit; }
+  input, select, textarea { padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:#fff; }
+  button.btn { padding:6px 12px; border:1px solid var(--line); background:#fff; border-radius:6px; cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  .board { display:grid; grid-template-columns:repeat(6, minmax(190px,1fr)); gap:10px; overflow-x:auto; }
+  .col { background:#eef0f4; border-radius:8px; padding:8px; min-height:120px; }
+  .col h3 { margin:2px 4px 8px; font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); display:flex; justify-content:space-between; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:8px 10px; margin-bottom:8px; }
+  .card b { cursor:pointer; } .card small { color:var(--muted); display:block; }
+  .card select { width:100%; margin-top:6px; font-size:12px; }
+  table { width:100%; border-collapse:collapse; background:#fff; border:1px solid var(--line); border-radius:8px; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-size:12px; color:var(--muted); }
+  .tag { font-size:11px; padding:1px 7px; border-radius:9px; background:#eef0f4; }
+  .ok { color:var(--ok); } .warn { color:var(--warn); } .bad { color:var(--bad); }
+  .raw { color:var(--muted); text-decoration:line-through; font-size:12px; }
+  .chg { font-weight:600; }
+  dialog { border:1px solid var(--line); border-radius:10px; padding:16px; width:min(560px,94vw); }
+  dialog label { display:block; margin:6px 0 2px; font-size:12px; color:var(--muted); }
+  dialog input, dialog select, dialog textarea { width:100%; }
+  .chat { display:grid; grid-template-columns:2fr 1fr; gap:16px; }
+  @media (max-width:900px){ .chat{grid-template-columns:1fr;} }
+  #log { background:#fff; border:1px solid var(--line); border-radius:8px; padding:10px; height:420px; overflow:auto; }
+  .msg { margin:8px 0; white-space:pre-wrap; } .msg.u { text-align:right; } .msg.u span { background:#e8eefc; }
+  .msg span { display:inline-block; padding:6px 10px; border-radius:10px; background:#f2f4f7; max-width:90%; text-align:left; }
+  .chip { display:inline-block; margin:4px 4px 0 0; padding:1px 8px; border:1px solid var(--line); border-radius:10px; font-size:12px; background:#fff; cursor:help; }
+  .prop { border:1px solid #f5c36b; background:#fffaf0; border-radius:8px; padding:8px; margin:6px 0; }
+  .panel { background:#fff; border:1px solid var(--line); border-radius:8px; padding:12px; margin-bottom:12px; }
+  #toast { position:fixed; bottom:16px; left:50%; transform:translateX(-50%); background:var(--ink); color:#fff; padding:8px 14px; border-radius:8px; display:none; max-width:90vw; }
+  #toast.err { background:var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Recruiter Tracker</h1>
+  <span class="badge" id="mode"></span>
+  <label>Acting as <select id="who"></select></label>
+</header>
+<nav id="tabs">
+  <button data-t="pipeline" class="on">Pipeline</button><button data-t="jobs">Jobs</button>
+  <button data-t="import">Import CSV</button><button data-t="assistant">Assistant</button>
+  <button data-t="activity">Activity</button>
+</nav>
+<main id="main"></main>
+<dialog id="dlg"></dialog>
+<div id="toast"></div>
+<script>
+const $ = (s, r=document) => r.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let me = null, tab = 'pipeline', jobs = [], stages = [], preview = null, history = [];
+
+async function api(method, path, body) {
+  const r = await fetch(path, { method, headers: { 'Content-Type': 'application/json', 'X-User': localStorage.user || 'asha' },
+                                body: body ? JSON.stringify(body) : undefined });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(data.error || r.statusText); e.status = r.status; throw e; }
+  return data;
+}
+function toast(msg, bad) { const t = $('#toast'); t.textContent = msg; t.className = bad ? 'err' : ''; t.style.display = 'block';
+  clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = 'none', 4000); }
+const can = p => me.permissions.includes(p);
+const run = fn => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message, true); } };
+
+async function boot() {
+  const u = await api('GET', '/api/users');
+  stages = u.stages;
+  $('#mode').textContent = u.llm_configured ? 'Assistant: language model' : 'Assistant: offline mode';
+  $('#who').innerHTML = u.users.map(x => `<option value="${esc(x.username)}">${esc(x.display)}</option>`).join('');
+  $('#who').value = localStorage.user || 'asha';
+  $('#who').onchange = run(async e => { localStorage.user = e.target.value; await load(); });
+  await load();
+}
+async function load() {
+  me = await api('GET', '/api/me'); localStorage.user = me.username;
+  jobs = (await api('GET', '/api/jobs')).jobs;
+  render();
+}
+$('#tabs').onclick = e => { if (e.target.dataset.t) { tab = e.target.dataset.t;
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b === e.target)); render(); } };
+const render = run(async () => ({ pipeline, jobs: jobsView, import: importView, assistant, activity }[tab === 'jobs' ? 'jobs' : tab])());
+
+// ---------- Pipeline ----------
+let filt = { job_id: '', q: '' };
+async function pipeline() {
+  const qs = new URLSearchParams(Object.entries(filt).filter(([, v]) => v)).toString();
+  const d = await api('GET', '/api/candidates?' + qs);
+  $('#main').innerHTML = `
+    <div class="bar">
+      <select id="fj"><option value="">All jobs</option>${jobs.map(j => `<option value="${j.id}">${esc(j.title)}</option>`).join('')}</select>
+      <input id="fq" placeholder="Search name, email, company" value="${esc(filt.q)}">
+      <button class="btn primary" id="add" ${can('candidate.create') ? '' : 'disabled title="Your role cannot add candidates"'}>+ Add candidate</button>
+      <span class="tag">${d.candidates.length} candidates</span>
+    </div>
+    <div class="board">${stages.map(s => `
+      <div class="col"><h3><span>${s}</span><span>${d.summary[s]}</span></h3>
+        ${d.candidates.filter(c => c.stage === s).map(card).join('')}</div>`).join('')}</div>`;
+  $('#fj').value = filt.job_id;
+  $('#fj').onchange = e => { filt.job_id = e.target.value; render(); };
+  $('#fq').onchange = e => { filt.q = e.target.value; render(); };
+  $('#add').onclick = () => candDialog(null);
+  document.querySelectorAll('[data-open]').forEach(b => b.onclick = run(async () => candDialog(await api('GET', '/api/candidates/' + b.dataset.open))));
+  document.querySelectorAll('[data-move]').forEach(s => s.onchange = run(async () => {
+    if (!s.value) return;
+    await api('POST', `/api/candidates/${s.dataset.move}/move`, { stage: s.value }); toast('Moved to ' + s.value); render(); }));
+}
+function card(c) {
+  const canMove = can('candidate.stage') && c.next_stages.length;
+  return `<div class="card"><b data-open="${c.id}">${esc(c.name)}</b>
+    <small>${esc(c.job_title || 'No job')} · ${c.experience_years ?? '?'} yrs</small>
+    <small>Notice: ${c.notice_period_days == null ? 'unknown' : c.notice_period_days + ' days'}</small>
+    ${canMove ? `<select data-move="${c.id}"><option value="">Move to…</option>${c.next_stages.map(s => `<option>${s}</option>`).join('')}</select>` : ''}</div>`;
+}
+function candDialog(c) {
+  const isNew = !c; c = c || { stage: 'Applied' };
+  const ro = f => (isNew ? !can('candidate.create') : !can({ stage: 'candidate.stage', notes: 'candidate.notes', notice_period_days: 'candidate.notice' }[f] || 'candidate.edit_contact')) ? 'disabled' : '';
+  const inp = (f, label, type='text') => `<label>${label}</label><input name="${f}" type="${type}" value="${esc(c[f] ?? '')}" ${ro(f)}>`;
+  const d = $('#dlg');
+  d.innerHTML = `<form method="dialog" id="cf"><h3 style="margin-top:0">${isNew ? 'Add candidate' : esc(c.name)}</h3>
+    ${inp('name', 'Name')}${inp('email', 'Email', 'email')}${inp('phone', 'Phone (+91…)')}
+    <label>Job</label><select name="job_id" ${ro('job_id')}><option value="">—</option>${jobs.map(j => `<option value="${j.id}" ${j.id == c.job_id ? 'selected' : ''}>${esc(j.title)}</option>`).join('')}</select>
+    <label>Stage</label><select name="stage" ${ro('stage')}>${[c.stage, ...(c.next_stages || stages.filter(s => s !== c.stage))].map(s => `<option ${s === c.stage ? 'selected' : ''}>${s}</option>`).join('')}</select>
+    ${inp('notice_period_days', 'Notice period (days)', 'number')}${inp('experience_years', 'Experience (years)', 'number')}
+    ${inp('current_company', 'Current company')}${inp('source', 'Source')}
+    <label>Notes</label><textarea name="notes" rows="4" ${ro('notes')}>${esc(c.notes || '')}</textarea>
+    <div class="bar" style="margin-top:12px"><button class="btn primary" value="save">Save</button>
+    <button class="btn" value="cancel" formnovalidate>Close</button>
+    ${!isNew && can('candidate.delete') ? '<button class="btn bad" value="del" formnovalidate>Delete</button>' : ''}</div></form>`;
+  d.showModal();
+  $('#cf').onsubmit = run(async e => {
+    const v = e.submitter.value; if (v === 'cancel') return;
+    if (v === 'del') { if (!confirm('Delete this candidate?')) return; await api('DELETE', '/api/candidates/' + c.id); render(); return; }
+    const f = new FormData(e.target), body = {};
+    for (const [k, val] of f.entries()) if (!e.target.elements[k].disabled && String(val) !== String(c[k] ?? '')) body[k] = val;
+    if (isNew) await api('POST', '/api/candidates', body); else if (Object.keys(body).length) await api('PATCH', '/api/candidates/' + c.id, body);
+    toast('Saved'); render();
+  });
+}
+
+// ---------- Jobs ----------
+async function jobsView() {
+  $('#main').innerHTML = `
+    <div class="panel bar"><input id="jt" placeholder="Job title"><input id="jd" placeholder="Department"><input id="jl" placeholder="Location">
+      <button class="btn primary" id="ja" ${can('job.write') ? '' : 'disabled title="Your role cannot edit jobs"'}>Add job</button></div>
+    <table><tr><th>Title</th><th>Department</th><th>Location</th><th>Status</th><th>Candidates</th><th></th></tr>
+    ${jobs.map(j => `<tr><td>${esc(j.title)}</td><td>${esc(j.department)}</td><td>${esc(j.location)}</td><td>${esc(j.status)}</td><td>${j.candidate_count}</td>
+      <td>${can('job.write') ? `<button class="btn" data-tog="${j.id}">${j.status === 'open' ? 'Close' : 'Reopen'}</button>
+      <button class="btn" data-del="${j.id}">Delete</button>` : ''}</td></tr>`).join('')}</table>`;
+  $('#ja').onclick = run(async () => { await api('POST', '/api/jobs', { title: $('#jt').value, department: $('#jd').value, location: $('#jl').value }); await load(); });
+  document.querySelectorAll('[data-tog]').forEach(b => b.onclick = run(async () => {
+    const j = jobs.find(x => x.id == b.dataset.tog); await api('PATCH', '/api/jobs/' + j.id, { status: j.status === 'open' ? 'closed' : 'open' }); await load(); }));
+  document.querySelectorAll('[data-del]').forEach(b => b.onclick = run(async () => { if (confirm('Delete this job?')) { await api('DELETE', '/api/jobs/' + b.dataset.del); await load(); } }));
+}
+
+// ---------- Import ----------
+function importView() {
+  $('#main').innerHTML = `<div class="panel"><b>1. Choose a CSV.</b> Nothing is saved until you review and confirm.<br><br>
+    <input type="file" id="csv" accept=".csv,text/csv" ${can('import') ? '' : 'disabled'}>
+    ${can('import') ? '' : '<span class="bad"> Your role cannot import.</span>'}</div><div id="pv"></div>`;
+  $('#csv').onchange = run(async e => {
+    const f = e.target.files[0]; if (!f) return;
+    preview = await api('POST', '/api/import/preview', { text: await f.text() }); showPreview();
+  });
+  if (preview) showPreview();
+}
+function showPreview() {
+  const p = preview, s = p.summary, cols = ['name', 'email', 'phone', 'job_id', 'stage', 'notice_period_days', 'experience_years', 'current_company'];
+  const rawKey = { job_id: 'position', notice_period_days: 'notice', experience_years: 'experience', current_company: 'company' };
+  const jt = id => (jobs.find(j => j.id === id) || {}).title || '';
+  const cell = (r, k) => { const raw = (r.raw[rawKey[k] || k] || '').trim(), v = r.clean[k];
+    const shown = k === 'job_id' ? jt(v) : v; const same = String(shown ?? '') === raw;
+    return same ? esc(shown ?? '') : `${raw ? `<span class="raw">${esc(raw)}</span><br>` : ''}<span class="chg">${esc(shown ?? '—')}</span>`; };
+  const label = { ok: ['ok', 'clean'], warn: ['warn', 'fixed with warnings'], rejected: ['bad', 'rejected'], duplicate: ['warn', 'repeat (merged)'], exists: ['warn', 'already in tracker'] };
+  $('#pv').innerHTML = `<div class="panel"><b>2. Review.</b> Struck-through = original, bold = cleaned value.
+    ${Object.entries(s).map(([k, v]) => `<span class="tag">${v} ${label[k][1]}</span>`).join(' ')}
+    ${p.ignored_columns.length ? `<br><small>Ignored columns: ${esc(p.ignored_columns.join(', '))}</small>` : ''}</div>
+    <table><tr><th></th><th>Line</th><th>Status</th>${cols.map(c => `<th>${c.replace(/_/g, ' ')}</th>`).join('')}<th>Issues</th></tr>
+    ${p.rows.map(r => { const ok = r.status === 'ok' || r.status === 'warn'; return `<tr>
+      <td><input type="checkbox" class="inc" value="${r.line}" ${ok ? 'checked' : 'disabled'}></td><td>${r.line}</td>
+      <td class="${label[r.status][0]}">${label[r.status][1]}</td>${cols.map(c => `<td>${cell(r, c)}</td>`).join('')}
+      <td>${[...r.warnings.map(w => `<div class="warn">${esc(w)}</div>`), r.note ? `<div>${esc(r.note)}</div>` : ''].join('')}</td></tr>`; }).join('')}</table>
+    <div class="bar" style="margin-top:12px"><button class="btn primary" id="commit">3. Import selected rows</button></div>`;
+  $('#commit').onclick = run(async () => {
+    const include = [...document.querySelectorAll('.inc:checked')].map(i => +i.value);
+    const r = await api('POST', '/api/import/commit', { batch_id: p.batch_id, include });
+    toast(`Imported ${r.added} candidates`); preview = null; tab = 'pipeline';
+    document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === 'pipeline')); await load(); });
+}
+
+// ---------- Assistant ----------
+async function assistant() {
+  const [pol, acts] = await Promise.all([api('GET', '/api/policy'), api('GET', '/api/actions')]);
+  $('#main').innerHTML = `<div class="chat"><div>
+      <div id="log"></div>
+      <div class="bar" style="margin-top:8px"><input id="q" style="flex:1" placeholder="Ask about candidates or the policy…"><button class="btn primary" id="send">Ask</button></div>
+      <div class="bar">${['Who can join soon?', 'How many candidates per stage?', 'How long is the probation period?', 'What is the dress code?', 'Move Ravi Kumar to Offer']
+        .map(x => `<button class="btn ex">${esc(x)}</button>`).join('')}</div></div>
+    <div><div class="panel"><b>Policy documents</b><br>
+      ${pol.docs.length ? pol.docs.map(d => `<div>${esc(d.doc)} <span class="tag">${d.chunks} passages</span></div>`).join('') : '<small>None uploaded yet.</small>'}
+      <br><input type="file" id="pf" accept=".txt,.md,.pdf" ${can('policy.upload') ? '' : 'disabled'}>
+      ${can('policy.upload') ? '' : '<br><small class="bad">Your role cannot upload.</small>'}</div>
+      <div class="panel"><b>Waiting for your approval</b><div id="pend"></div></div></div></div>`;
+  const log = $('#log');
+  const add = (cls, html) => { log.insertAdjacentHTML('beforeend', `<div class="msg ${cls}"><span>${html}</span></div>`); log.scrollTop = log.scrollHeight; };
+  const pend = list => $('#pend').innerHTML = list.length ? list.map(propHtml).join('') : '<small>Nothing pending.</small>';
+  pend(acts.actions); wirePending();
+  if (!history.length) add('a', 'Hi! I answer from the live tracker data and the uploaded policy, and I say so when I don\'t know. Any change I suggest waits for your approval.');
+  history.forEach(h => add(h.role === 'user' ? 'u' : 'a', esc(h.content)));
+  const ask = run(async text => {
+    if (!text.trim()) return; $('#q').value = ''; add('u', esc(text));
+    const r = await api('POST', '/api/chat', { message: text, history });
+    history.push({ role: 'user', content: text }, { role: 'assistant', content: r.answer });
+    let html = esc(r.answer);
+    if (r.sources.length) html += '<br>' + r.sources.map(s => `<span class="chip" title="${esc(s.detail)}">${s.type === 'policy' ? '📄' : '👤'} ${esc(s.label)}</span>`).join('');
+    else if (r.uncited) html += '<br><small class="warn">⚠ The assistant did not cite sources for this answer.</small>';
+    if (r.notice) html += `<br><small class="warn">${esc(r.notice)}</small>`;
+    add('a', html);
+    if (r.proposals.length) { const cur = (await api('GET', '/api/actions')).actions; pend(cur); wirePending(); }
+  });
+  $('#send').onclick = () => ask($('#q').value);
+  $('#q').onkeydown = e => { if (e.key === 'Enter') ask(e.target.value); };
+  document.querySelectorAll('.ex').forEach(b => b.onclick = () => ask(b.textContent));
+  $('#pf').onchange = run(async e => {
+    const f = e.target.files[0]; if (!f) return; let body = { filename: f.name };
+    if (f.name.toLowerCase().endsWith('.pdf')) body.base64 = btoa(String.fromCharCode(...new Uint8Array(await f.arrayBuffer())));
+    else body.text = await f.text();
+    const r = await api('POST', '/api/policy', body); toast(`Loaded ${r.doc}: ${r.chunks} passages`); assistant(); });
+}
+function propHtml(a) {
+  const f = v => a.field === 'notes' ? esc(String(v ?? '').split('\n').pop()) : esc(v ?? '—');
+  return `<div class="prop"><b>${esc(a.candidate_name)}</b><br>${esc(a.field.replace(/_/g, ' '))}: <span class="raw">${a.field === 'notes' ? 'add note' : f(a.old_value)}</span> → <b>${f(a.new_value)}</b>
+    <div class="bar" style="margin:6px 0 0"><button class="btn primary" data-ap="${a.id}">Approve</button><button class="btn" data-rj="${a.id}">Reject</button></div></div>`;
+}
+function wirePending() {
+  const done = (verb) => run(async e => { const id = e.target.dataset.ap || e.target.dataset.rj;
+    await api('POST', `/api/actions/${id}/${verb}`); toast(verb === 'approve' ? 'Change applied' : 'Rejected'); assistant(); });
+  document.querySelectorAll('[data-ap]').forEach(b => b.onclick = done('approve'));
+  document.querySelectorAll('[data-rj]').forEach(b => b.onclick = done('reject'));
+}
+
+// ---------- Activity ----------
+async function activity() {
+  const d = await api('GET', '/api/audit');
+  $('#main').innerHTML = `<table><tr><th>When (UTC)</th><th>Who</th><th>What</th><th>Detail</th></tr>
+    ${d.audit.map(a => `<tr><td>${esc(a.at)}</td><td>${esc(a.actor)}</td><td>${esc(a.action)}</td><td><small>${esc(a.detail || '')}</small></td></tr>`).join('')}</table>`;
+}
+boot().catch(e => toast(e.message, true));
+</script>
+</body>
+</html>
